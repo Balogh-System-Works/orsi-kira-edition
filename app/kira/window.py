@@ -1,40 +1,48 @@
-"""The whole user interface: a chat, a question before each change, and the workspace folder."""
+"""O.R.S.I.'s own window, reduced to one chat: message box, approvals and the workspace folder."""
+import logging
 import os
+from pathlib import Path
 from threading import Event, Thread
+from time import monotonic
 
-from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtGui import QFont, QTextCursor
-from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPlainTextEdit,
-                               QPushButton, QTextEdit, QVBoxLayout, QWidget)
+from PySide6.QtCore import QEasingCurve, QEvent, QObject, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QFont, QFontDatabase
+from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect, QHBoxLayout, QMessageBox, QStackedLayout, QVBoxLayout
 
 from app.kira.session import KiraSession
 from app.runtime.cancellation import CancellationSource, TaskCancelled
+from app.ui.approvals import create_inline_approval
+from app.ui.branding import app_icon, configure_application
+from app.ui.chat import ChatView
+from app.ui.composer import (COMPOSER_CONTROL_SIZE, COMPOSER_WIDTH, INPUT_HEIGHT, MESSAGE_COMPOSER_HEIGHT, ChatInput,
+                             ComposerFrame, composer_selector, composer_tools, configure_input, configure_send,
+                             configure_stop)
+from app.ui.localization import QLabel, QMainWindow, QPushButton, QWidget
+from app.ui.motion_runtime import (MotionController, MotionParallelAnimationGroup, MotionPropertyAnimation,
+                                   MotionVariantAnimation)
+from app.ui.surface import STYLE, BottomGlassPane, ChatSurface
+from app.ui.theme_runtime import ThemeController, apply_theme_style, set_theme_icon
+from app.ui.window_frame import CAPTION_HEIGHT, DEFAULT_WINDOW_SIZE, DragStrip, WindowControls, WindowsFrame
 
-QUESTIONS = {
-    "filesystem.edit_text": "Apply this edit?", "filesystem.write_text": "Write this file?",
-    "filesystem.mkdir": "Create this folder?", "filesystem.copy": "Copy this file?",
-    "filesystem.move": "Move this file?", "filesystem.trash": "Send this to the Recycle Bin?",
-}
-STYLE = """
-QWidget { background: #10141b; color: #e6ebf2; font-family: 'Segoe UI'; font-size: 14px; }
-QTextEdit, QPlainTextEdit { background: #171d27; border: 1px solid #273142; border-radius: 8px; padding: 8px; }
-QPushButton { background: #243047; border: 0; border-radius: 8px; padding: 9px 16px; }
-QPushButton:hover { background: #30405e; }
-QPushButton:focus { border: 1px solid #7fb0ff; }
-QPushButton:disabled { color: #6b7789; }
-#question { border: 1px solid #d8a24a; border-radius: 8px; }
-#question QLabel { background: transparent; }
-"""
+log = logging.getLogger(__name__)
+FONT = Path(__file__).resolve().parents[1] / "ui" / "assets" / "fonts" / "Saira.ttf"
+# Desktop's measures.
+CHAT_TOP_INSET = 44
+COMPOSER_BOTTOM_MARGIN = 42
+GREETING = "Lets Roll."
+GREETING_HEIGHT = 64
+GREETING_GAP = 24
+INTRO_MS = 340
+APPROVAL_MS = 240
+MAX_DRAFT = MESSAGE_COMPOSER_HEIGHT
 
 
-class Prompt(QPlainTextEdit):
-    submitted = Signal()
-
-    def keyPressEvent(self, event):
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
-            self.submitted.emit()
-        else:
-            super().keyPressEvent(event)
+def load_font(app):
+    families = QFontDatabase.applicationFontFamilies(QFontDatabase.addApplicationFont(str(FONT)))
+    if families:
+        font = QFont(families[0])
+        font.setWeight(QFont.Weight.Normal)
+        app.setFont(font)
 
 
 class Bridge(QObject):
@@ -45,71 +53,232 @@ class Bridge(QObject):
 
 
 class KiraWindow(QMainWindow):
-    def __init__(self, node, backend):
+    def __init__(self, node, backend, model_name="Local"):
         super().__init__()
-        self.setWindowTitle("O.R.S.I. Kira edition")
-        self.resize(820, 720)
         self.bridge = Bridge()
-        self.bridge.question.connect(self._show_question)
+        self.bridge.question.connect(self._show_approval)
         self.bridge.finished.connect(self._show_reply)
         self.bridge.failed.connect(self._show_failure)
         self.worker = self.cancellation = None
         self._answer, self._answered, self._closing = False, Event(), False
+        self._panel = self._intro = self._resize = None
+        self._intro_active, self._typed_at = True, 0.0
         self.session = KiraSession(node, backend, self._review)
-
-        self.chat = QTextEdit(readOnly=True)
-        self.chat.setAccessibleName("Conversation")
-        self.status = QLabel("Ready. Kira only sees files in the workspace folder.")
-        self.input = Prompt(placeholderText="Ask Kira about your files")
-        self.input.setAccessibleName("Message")
-        self.input.setFixedHeight(80)
-        self.input.submitted.connect(self.send)
-        self.send_button = QPushButton("Send", clicked=self.send)
-        self.stop_button = QPushButton("Stop", clicked=self.stop, enabled=False)
-        self.new_button = QPushButton("New chat", clicked=self.new_chat)
-        folder = QPushButton("Open workspace", clicked=lambda: os.startfile(self.session.workspace.root))
-
-        self.question = QFrame(objectName="question", visible=False)
-        box = QVBoxLayout(self.question)
-        self.question_title = QLabel()
-        self.question_title.setTextFormat(Qt.TextFormat.PlainText)
-        self.question_title.setWordWrap(True)
-        self.question_preview = QPlainTextEdit(readOnly=True)
-        self.question_preview.setFont(QFont("Consolas", 10))
-        self.question_preview.setMaximumHeight(240)
-        self.yes = QPushButton("Yes, do it", clicked=lambda: self._decide(True))
-        self.no = QPushButton("No", clicked=lambda: self._decide(False))
-        answers = QHBoxLayout()
-        answers.addStretch()
-        answers.addWidget(self.no)
-        answers.addWidget(self.yes)
-        box.addWidget(self.question_title)
-        box.addWidget(self.question_preview)
-        box.addLayout(answers)
-
-        top, bottom = QHBoxLayout(), QHBoxLayout()
-        top.addWidget(self.status, 1)
-        top.addWidget(folder)
-        top.addWidget(self.new_button)
-        bottom.addWidget(self.input, 1)
-        bottom.addWidget(self.stop_button)
-        bottom.addWidget(self.send_button)
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.addLayout(top)
-        layout.addWidget(self.chat, 1)
-        layout.addWidget(self.question)
-        layout.addLayout(bottom)
-        self.setCentralWidget(page)
-        self.setStyleSheet(STYLE)
+        self.motion_controller = MotionController(self)
+        self.theme_controller = ThemeController(self, None)
+        self._build(model_name)
+        self.theme_controller.apply_tree(self)
+        self.chat.refresh_theme()
+        for surface in (self._workspace, self._content):
+            surface.refresh_background_opacity()
+        self._position()
         self.input.setFocus()
 
-    def _line(self, speaker, text):
-        """Plain text only. Nothing from the model or a file is ever read as formatting or a link."""
-        cursor = self.chat.textCursor()
-        cursor.movePosition(QTextCursor.MoveOperation.End)
-        cursor.insertText(f"{speaker}\n{text}\n\n")
-        self.chat.setTextCursor(cursor)
+    def _build(self, model_name):
+        self.setObjectName("mainWindow")
+        apply_theme_style(self, STYLE)
+        self.setWindowTitle("O.R.S.I")
+        self.setWindowIcon(app_icon())
+        self._window_frame = WindowsFrame(self)
+        self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint
+                            | Qt.WindowType.WindowMinMaxButtonsHint | Qt.WindowType.WindowCloseButtonHint)
+        self.resize(*DEFAULT_WINDOW_SIZE)
+        self.setMinimumSize(760, 600)
+        self._root = root = QWidget()
+        root.setObjectName("root")
+        page = QVBoxLayout(root)
+        page.setContentsMargins(0, 0, 0, 0)
+        self.drag_strip = DragStrip(root)
+        self.window_controls = WindowControls(self, root)
+        self.new_button = QPushButton(root)
+        self.new_button.setObjectName("topBarButton")
+        self.new_button.setFixedSize(32, 28)
+        set_theme_icon(self.new_button, "new_message")
+        self.new_button.setIconSize(QSize(22, 22))
+        self.new_button.setToolTip("New conversation. The current one is not kept.")
+        self.new_button.setAccessibleName("New conversation")
+        self.new_button.clicked.connect(self.new_chat)
+
+        self._workspace = ChatSurface()
+        self._workspace.setObjectName("conversationWorkspace")
+        row = QHBoxLayout(self._workspace)
+        row.setContentsMargins(0, 0, 0, 0)
+        self._content = content = ChatSurface()
+        row.addWidget(content, 1)
+        page.addWidget(self._workspace, 1)
+        column = QVBoxLayout(content)
+        column.setContentsMargins(0, CHAT_TOP_INSET, 0, 0)
+        self.chat = ChatView()
+        column.addWidget(self.chat, 1)
+        self.bottom_glass = BottomGlassPane(content)
+        self.greeting = QLabel(GREETING, content)
+        self.greeting.setObjectName("startupGreeting")
+        self.greeting.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.greeting.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.greeting_opacity = QGraphicsOpacityEffect(self.greeting)
+        self.greeting_opacity.setOpacity(1.0)
+        self.greeting.setGraphicsEffect(self.greeting_opacity)
+
+        self.composer = content.composer = ComposerFrame(content)
+        self.composer.setObjectName("composer")
+        self.composer.setFixedHeight(MESSAGE_COMPOSER_HEIGHT)
+        self._stack = QStackedLayout(self.composer)
+        self._stack.setContentsMargins(0, 0, 0, 0)
+        self._message = QWidget(self.composer)
+        self._message.setObjectName("messageComposer")
+        self._stack.addWidget(self._message)
+        box = QVBoxLayout(self._message)
+        box.setContentsMargins(18, 10, 16, 10)
+        box.setSpacing(6)
+        self.input = ChatInput()
+        configure_input(self.input)
+        self.input.submit_requested.connect(self.send)
+        self.input.textChanged.connect(self._typed)
+        self.input.document().documentLayout().documentSizeChanged.connect(self._fit_draft)
+        box.addWidget(self.input, 1)
+        tools, self.folder_button = composer_tools(self._message)
+        self.folder_button.clicked.connect(lambda: os.startfile(self.session.workspace.root))
+        slot = QWidget()
+        slot.setFixedSize(COMPOSER_CONTROL_SIZE, COMPOSER_CONTROL_SIZE)
+        self.send_button, self.stop_button = QPushButton(slot), QPushButton(slot)
+        configure_send(self.send_button)
+        self.send_button.clicked.connect(self.send)
+        self.stop_button.setObjectName("stopButton")
+        self.stop_button.setFixedSize(COMPOSER_CONTROL_SIZE, COMPOSER_CONTROL_SIZE)
+        configure_stop(self.stop_button, "Stop")
+        self.stop_button.clicked.connect(self.stop)
+        self.stop_button.hide()
+        self.model = composer_selector(self._message, "Model", 130)
+        self.model.addItem(model_name)
+        self.model.setToolTip("This edition runs one fixed local model")
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(6)
+        toolbar.addWidget(tools)
+        toolbar.addStretch(1)
+        toolbar.addWidget(self.model)
+        toolbar.addWidget(slot)
+        box.addLayout(toolbar)
+        self.setCentralWidget(root)
+
+    # Placement follows Desktop: the message box starts in the middle and moves down with the first message.
+    def _target(self):
+        content, height = self._content, self.composer.height()
+        width = min(COMPOSER_WIDTH, max(320, content.width() - 32))
+        y = (max(24, (content.height() - height) // 2) if self._intro_active
+             else max(16, content.height() - COMPOSER_BOTTOM_MARGIN - height))
+        return QRect(max(16, (content.width() - width) // 2), y, width, height)
+
+    def _position(self):
+        if not hasattr(self, "model"):
+            return
+        target = self._target()
+        self.chat.set_composer_clearance(target.height() + COMPOSER_BOTTOM_MARGIN + 18)
+        self.bottom_glass.setGeometry(0, target.y(), self._content.width(), self._content.height() - target.y())
+        if self._intro is None:
+            self.composer.setGeometry(target)
+        width = min(760, max(320, self._content.width() - 64))
+        self.greeting.setGeometry(max(16, (self._content.width() - width) // 2),
+                                  max(24, target.y() - GREETING_GAP - GREETING_HEIGHT), width, GREETING_HEIGHT)
+        self.greeting.setVisible(self._intro_active)
+        for item in (self.bottom_glass, self.greeting, self.composer):
+            item.raise_()
+        self.drag_strip.setGeometry(7, 7, max(0, self._root.width() - self.window_controls.width() - 16),
+                                    CAPTION_HEIGHT - 7)
+        self.new_button.move(8, 8)
+        self.window_controls.move(self._root.width() - self.window_controls.width() - 8, 8)
+        for item in (self.drag_strip, self.new_button, self.window_controls):
+            item.raise_()
+
+    def _end_intro_animation(self):
+        if self._intro is not None:
+            self._intro.stop()
+            self._intro.deleteLater()
+            self._intro = None
+
+    def _leave_intro(self):
+        if not self._intro_active:
+            return
+        start = self.composer.geometry()
+        self._intro_active = False
+        if not self.isVisible():
+            self._position()
+            return
+        self._intro = group = MotionParallelAnimationGroup(self)
+        self._position()
+        self.greeting.show()
+        for target, name, first, last in ((self.composer, b"geometry", start, self._target()),
+                                          (self.greeting_opacity, b"opacity", 1.0, 0.0)):
+            animation = MotionPropertyAnimation(target, name, group)
+            animation.setDuration(INTRO_MS)
+            animation.setStartValue(first)
+            animation.setEndValue(last)
+            animation.setEasingCurve(QEasingCurve.Type.InOutCubic)
+            group.addAnimation(animation)
+        group.finished.connect(self._intro_finished)
+        group.start()
+
+    def _intro_finished(self):
+        self._end_intro_animation()
+        self._position()
+
+    def _composer_height(self, height, *, animated=True):
+        if self._resize is not None:
+            self._resize.stop()
+            self._resize.deleteLater()
+            self._resize = None
+
+        def resize(value):
+            self.composer.setFixedHeight(int(value))
+            self._position()
+        if not animated or not self.isVisible() or self.composer.height() == height:
+            resize(height)
+            return
+        self._resize = animation = MotionVariantAnimation(self)
+        animation.setDuration(APPROVAL_MS)
+        animation.setStartValue(self.composer.height())
+        animation.setEndValue(height)
+        animation.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        animation.valueChanged.connect(resize)
+        animation.start()
+
+    def _fit_draft(self, *_):
+        document = self.input.document()
+        padding = self.input.height() - self.input.viewport().height()
+        one_line = document.blockCount() == 1 and document.firstBlock().layout().lineCount() <= 1
+        extra = 0 if one_line else min(MAX_DRAFT, max(0, round(document.size().height()) + padding - INPUT_HEIGHT))
+        self.input.setFixedHeight(INPUT_HEIGHT + extra)
+        self.input.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded if extra == MAX_DRAFT
+                                              else Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        if self._panel is None:
+            self._composer_height(self._message_height(), animated=False)
+
+    def _message_height(self):
+        return MESSAGE_COMPOSER_HEIGHT + self.input.height() - INPUT_HEIGHT
+
+    def _typed(self):
+        self._typed_at = monotonic()
+
+    def resizeEvent(self, event):  # noqa: N802
+        super().resizeEvent(event)
+        self._position()
+
+    def showEvent(self, event):  # noqa: N802
+        super().showEvent(event)
+        self._window_frame.configure()
+        QTimer.singleShot(0, self, self._position)
+
+    def nativeEvent(self, event_type, message):  # noqa: N802
+        frame = getattr(self, "_window_frame", None)
+        if frame is not None:
+            handled, result = frame.handle(message)
+            if handled:
+                return True, result
+        return super().nativeEvent(event_type, message)
+
+    def changeEvent(self, event):  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange and hasattr(self, "window_controls"):
+            self.window_controls.refresh()
 
     def review_interrupted(self):
         pending = self.session.interrupted
@@ -125,7 +294,9 @@ class KiraWindow(QMainWindow):
         if not text or self.worker is not None:
             return
         self.input.clear()
-        self._line("You", text)
+        self._leave_intro()
+        self.chat.add_message("User", text)
+        self.chat.set_thinking(True)
         self._busy(True)
         self.cancellation = CancellationSource()
         self.worker = Thread(target=self._work, args=(text, self.cancellation.token), daemon=True)
@@ -137,31 +308,36 @@ class KiraWindow(QMainWindow):
         except TaskCancelled:
             self.bridge.failed.emit("Stopped.")
         except Exception as error:
+            log.exception("The turn failed")
             self.bridge.failed.emit(str(error) or type(error).__name__)
 
     def _busy(self, busy):
-        self.send_button.setEnabled(not busy)
         self.new_button.setEnabled(not busy)
-        self.stop_button.setEnabled(busy)
-        self.status.setText("Kira is working..." if busy else "Ready.")
+        self.send_button.setVisible(not busy)
+        self.stop_button.setVisible(busy)
 
     def _done(self):
+        if self._panel is not None:
+            self._panel.finish(False)  # The turn is over, so its question is too.
         self.worker = self.cancellation = None
-        self.question.hide()
         self._busy(False)
         self.input.setFocus()
 
     def _show_reply(self, reply):
+        seconds = self.chat.set_thinking(False)
         text = reply.text or ("Stopped." if reply.status == "cancelled" else f"No reply ({reply.status}).")
-        self._line("Kira", "\n".join([text, *(f"Note: {note}" for note in reply.notes)]))
+        self.chat.add_message("Agent", text, reply.status != "completed", duration_seconds=seconds)
+        if reply.notes:
+            self.chat.add_message("Agent", "Please note\n" + "\n".join(reply.notes), True)
         self._done()
 
     def _show_failure(self, text):
-        self._line("O.R.S.I.", text)
+        self.chat.set_thinking(False)
+        self.chat.add_message("Agent", text, True)
         self._done()
 
     def _review(self, record):
-        """Runs on the worker thread and waits for the click."""
+        """Runs on the worker thread and waits for the user's decision."""
         self._answer = False
         self._answered.clear()
         token = self.cancellation.token
@@ -171,18 +347,47 @@ class KiraWindow(QMainWindow):
                 return False
         return self._answer
 
-    def _show_question(self, record):
-        self.question_title.setText(f"{QUESTIONS[record.capability]}\n{record.resource}")
-        self.question_preview.setPlainText(record.approval_preview or "")
-        self.question.show()
-        self.status.setText("Kira needs your answer.")
-        self.no.setFocus()  # Enter must never approve by accident.
+    # The approval panel asks these two. The session still checks the file and the time limit after a yes.
+    def approval_status(self, approval_id):
+        return self.session.runtime.approval_status(approval_id)
 
-    def _decide(self, answer):
-        self._answer = answer
-        self.question.hide()
-        self.status.setText("Kira is working...")
+    def resolve_approval(self, approval_id, approved):
+        self._answer = approved is True
         self._answered.set()
+
+    def _show_approval(self, record):
+        if self.worker is None or self.cancellation.token.is_cancelled:
+            return
+        panel = create_inline_approval(self.composer, self, record, self._approval_finished)
+        if panel is None:
+            self.resolve_approval(record.approval_id, False)
+            return
+        self._panel = panel
+        self._end_intro_animation()
+        # Enter approves. Never let one that was meant for the message box do that.
+        typing = self.input.hasFocus() and (bool(self.input.toPlainText().strip()) or monotonic() - self._typed_at < 2)
+        height = 154 if record.capability == "filesystem.mkdir" else 280
+        panel.setMinimumHeight(height)
+        self.theme_controller.apply_tree(panel)
+        self._stack.addWidget(panel)
+        self._stack.setCurrentWidget(panel)
+        self._composer_height(height)
+        if typing:
+            self.chat.setFocus()
+            panel.wait_for_click()
+        else:
+            panel.setFocus()
+        self.chat.set_activity("Waiting for your approval…")
+
+    def _approval_finished(self):
+        panel, self._panel = self._panel, None
+        if panel is not None:
+            self._stack.removeWidget(panel)
+            panel.hide()
+        self._stack.setCurrentWidget(self._message)
+        self._composer_height(self._message_height())
+        self.chat.set_activity("Working…")
+        self.input.setFocus()
 
     def stop(self):
         if self.cancellation is not None:
@@ -191,9 +396,14 @@ class KiraWindow(QMainWindow):
     def new_chat(self):
         if self.worker is None:
             self.session.new_chat()
-            self.chat.clear()
+            self.chat.clear_messages()
+            self._end_intro_animation()
+            self._intro_active = True
+            self.greeting_opacity.setOpacity(1.0)
+            self._position()
+            self.input.setFocus()
 
-    def closeEvent(self, event):
+    def closeEvent(self, event):  # noqa: N802
         self._closing = True
         self.stop()
         if self.worker is not None:
@@ -202,12 +412,14 @@ class KiraWindow(QMainWindow):
         event.accept()
 
 
-def run(node, open_backend):
+def run(node, open_backend, model_name):
     app = QApplication([])
+    configure_application(app)
+    load_font(app)
     try:
         backend = open_backend()
         try:
-            window = KiraWindow(node, backend)
+            window = KiraWindow(node, backend, model_name)
             window.show()
             window.review_interrupted()
             return app.exec()

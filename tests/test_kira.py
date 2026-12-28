@@ -221,14 +221,17 @@ def test_absolute_only_accepts_ordinary_names(tmp_path):
 
 
 def test_window(node, monkeypatch):
-    """The real window, off screen: a question appears, No keeps the file, Yes writes it."""
+    """The real window, off screen: Escape keeps the file, Enter writes it, and a stray Enter does nothing."""
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QPlainTextEdit
     from app.kira.window import KiraWindow
     app = QApplication.instance() or QApplication([])
     step = call(WRITE, path="a.txt", text="<b>hi</b>")
-    window = KiraWindow(node, Script(step, "Kept.", step, "Written <img src=x>."))
+    window = KiraWindow(node, Script(step, "Kept.", step, "Written <img src=x>.", step, "Same."))
     window.show()
+    window.activateWindow()
 
     def until(condition):
         end = time.monotonic() + 20
@@ -236,14 +239,47 @@ def test_window(node, monkeypatch):
             assert time.monotonic() < end
             app.processEvents()
             time.sleep(0.01)
-    for button, exists in ((window.no, False), (window.yes, True)):
+
+    def ask():
         window.input.setPlainText("Write a.txt")
-        window.send()
-        until(window.question.isVisible)
-        assert "a.txt" in window.question_title.text() and "<b>hi</b>" in window.question_preview.toPlainText()
-        assert window.no.hasFocus() or not window.isActiveWindow()
-        button.click()
-        until(lambda: window.worker is None)
-        assert (node / "workspace/a.txt").exists() is exists
-    assert "<img src=x>" in window.chat.toPlainText()
+        QTest.keyClick(window.input, Qt.Key.Key_Return)
+        window._typed_at = 0.0
+        until(lambda: window._panel is not None)
+        return window._panel, "\n".join(box.toPlainText() for box in window._panel.findChildren(QPlainTextEdit))
+
+    target = node / "workspace/a.txt"
+    assert window._intro_active and window.greeting.isVisible()
+    panel, shown = ask()
+    assert not window._intro_active
+    assert str(target) in shown and "<b>hi</b>" in shown and "Creates the new file" in shown
+    QTest.keyClick(panel, Qt.Key.Key_Escape)
+    until(lambda: window.worker is None)
+    assert not target.exists()
+
+    panel, _ = ask()
+    QTest.keyClick(panel, Qt.Key.Key_Return)
+    until(lambda: window.worker is None)
+    assert target.read_text() == "<b>hi</b>"
+    assert "Written <img src=x>." in window.chat._message_bands[-1].message.label.text()
+
+    # The user is still typing when the question appears: Enter in the message box must not approve.
+    target.write_text("mine")
+    window.input.setPlainText("Write a.txt")
+    window.send()
+    window.input.setPlainText("a new thought")
+    until(lambda: window._panel is not None)
+    panel = window._panel
+    shown = "\n".join(box.toPlainText() for box in panel.findChildren(QPlainTextEdit))
+    assert "REPLACES the existing file" in shown and not panel.hasFocus()
+    QTest.keyClick(window.focusWidget() or window, Qt.Key.Key_Return)
+    for _ in range(20):
+        app.processEvents()
+        time.sleep(0.01)
+    assert window._panel is panel and target.read_text() == "mine"
+    window.stop()
+    until(lambda: window.worker is None)
+    assert window._panel is None and target.read_text() == "mine"
+    assert window.input.toPlainText() == "a new thought"
+    window.new_chat()
+    assert window._intro_active and window.composer.y() < window._content.height() // 2
     window.close()

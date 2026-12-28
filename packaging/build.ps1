@@ -1,4 +1,4 @@
-# Builds the portable in this folder: Python, nine packages, llama.cpp and the model.
+# Builds the portable in this folder: Python, ten packages, llama.cpp and the model.
 # Every download has a fixed address and SHA-256. Nothing is installed outside this folder.
 [CmdletBinding()]
 param([switch]$SkipModel)

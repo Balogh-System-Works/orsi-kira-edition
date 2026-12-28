@@ -6,12 +6,12 @@ A bare-bones portable O.R.S.I. for Windows. It runs one local model and gives it
 
 ## Use
 
-Run `ORSI.cmd`. The first start asks before it downloads about 3.2 GB. It needs an NVIDIA graphics card for normal speed. Put files into the `workspace` folder and ask about them.
+Run `ORSI.cmd`. The first start asks before it downloads about 3.2 GB. It needs an NVIDIA graphics card for normal speed. Put files into the `workspace` folder and ask about them. The folder button opens it.
 
 | Kira can | Your approval |
 | --- | --- |
 | Read, list, find, search and check files | Not needed inside `workspace` |
-| Edit, write, copy, move and trash files, create folders | Needed every time. You see the exact file first |
+| Edit, write, copy, move and trash files, create folders | Needed every time. You see the exact file first. Enter approves, Esc declines |
 
 * Kira cannot reach files outside `workspace`.
 * If a file would be replaced, the question says so in its first line.
@@ -27,7 +27,7 @@ Run `ORSI.cmd`. The first start asks before it downloads about 3.2 GB. It needs 
 
 ## Development
 
-This is a reduced copy of [O.R.S.I. Desktop](https://github.com/Balogh-System-Works/orsi-desktop) at `e789fdb`. `app/kira` is new. The rest is Desktop's engine without the removed features. Approvals, the executor, the audit journal and the eleven file tools are unchanged copies.
+This is a reduced copy of [O.R.S.I. Desktop](https://github.com/Balogh-System-Works/orsi-desktop) at `e789fdb`. `app/kira` is new. `app/ui` is Desktop's Original look without the other themes. The rest is Desktop's engine without the removed features. Approvals, the executor, the audit journal and the eleven file tools are unchanged copies.
 
 Tests need `pytest`: `python -m pytest --basetemp=.pytest-tmp/run`. They use a scripted model.
 

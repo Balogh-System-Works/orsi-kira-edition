@@ -1,5 +1,15 @@
 # Third-party notices
 
+## Kira edition
+
+The window uses the Saira font, Copyright 2020 The Saira Project Authors
+(https://github.com/Omnibus-Type/Saira), under SIL Open Font License 1.1. Its
+notice is `app/ui/assets/fonts/OFL-Saira.txt`. Code colours come from
+[Pygments](https://pygments.org/) (BSD-2-Clause), which the setup downloads.
+
+The sections below are kept from O.R.S.I. Desktop. Some cover parts that are not
+in this edition.
+
 ## Office preview
 
 The Windows source launcher downloads the unmodified LibreOffice 26.8.4.1

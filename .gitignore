@@ -42,6 +42,7 @@ venv/
 build/
 dist/
 *.gguf
+*.part
 *.log
 state/**
 !state/.gitkeep
