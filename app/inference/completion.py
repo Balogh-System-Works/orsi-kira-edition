@@ -6,7 +6,6 @@ from pydantic import BaseModel, ConfigDict, Field, model_serializer
 from app.agent.verification_summary import VerificationSummary
 from app.capabilities.contracts import CapabilityErrorCode, FailureStage
 from app.inference.diagnostics import completion_diagnostics
-from app.inference.openai_metrics import OpenAIRequestMetrics
 from app.settings.agent_limits import MAX_AGENT_CAPABILITY_CALLS
 
 
@@ -118,7 +117,7 @@ class CompletionMetadata(BaseModel):
     finish_reason: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.:-]{1,64}$")
     usage: TokenUsage = Field(default_factory=TokenUsage)
     interrupted: bool = False
-    request_metrics: OpenAIRequestMetrics | None = None
+    request_metrics: None = None
     failure_reason: ResponseFailureReason | None = None
     credential_block_source: CredentialBlockSource | None = Field(default=None, exclude_if=lambda value: value is None)
     # A runtime recovery stop is separate from a provider response failure.

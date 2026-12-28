@@ -38,8 +38,6 @@ def build_default_permission_gate(
     config: AgentFeatureConfig,
     policy: HostAccessPolicy,
     read_roots: tuple[Path, ...],
-    *,
-    deployment_enabled: bool = False,
 ) -> PermissionGate:
     """Build deterministic read, write, and execute rules for built-in capabilities."""
     rules: list[PermissionRule] = []
@@ -99,12 +97,6 @@ def build_default_permission_gate(
         if flag:
             rules.append(PermissionRule(capability + "-explicit-approval", PermissionDecision.ASK,
                 permission=PermissionClass.EXECUTE, capability_pattern=capability))
-    if deployment_enabled and config.deployment_enabled:
-        from app.capabilities.deploy import DEPLOY_OPERATIONS
-        for operation, (_, permission, _) in DEPLOY_OPERATIONS.items():
-            capability = "deploy." + operation
-            decision = PermissionDecision.ASK if permission is PermissionClass.WRITE else PermissionDecision.ALLOW
-            rules.append(PermissionRule(capability, decision, permission=permission, capability_pattern=capability))
     disabled = [(getattr(config, flag), name) for flag, name, *_ in (*_READ_CAPABILITIES, *_WRITE_CAPABILITIES)]
     disabled.extend((
         (config.application_launch_enabled, "application.launch"),
@@ -112,7 +104,7 @@ def build_default_permission_gate(
         (config.project_inspect_enabled, "project.inspect"),
         (config.shell_run_enabled, "shell.run"),
         (config.web_search_enabled, "web.*"),
-        (deployment_enabled and config.deployment_enabled, "deploy.*"),
+        (False, "deploy.*"),
     ))
     for enabled, capability in disabled:
         if not enabled:

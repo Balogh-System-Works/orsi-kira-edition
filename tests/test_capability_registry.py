@@ -209,13 +209,3 @@ def test_filesystem_stat_can_be_registered_only_in_a_test_catalog():
     assert definition["input_schema"]["additionalProperties"] is False
 
 
-def test_production_startup_remains_disconnected_from_capabilities():
-    root = Path(__file__).resolve().parents[1]
-    production_entrypoints = [
-        root / "app" / "main.py",
-        root / "app" / "conversation" / "orchestrator.py",
-        root / "app" / "conversation" / "prompt.py",
-    ]
-
-    for path in production_entrypoints:
-        assert "app.capabilities" not in path.read_text(encoding="utf-8")

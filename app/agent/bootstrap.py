@@ -17,9 +17,6 @@ from app.security.default_permissions import build_default_permission_gate
 from app.security.permissions import ApprovalManager
 from app.inference.engine import InferenceEngine
 from app.settings.agent import AgentFeatureConfig
-from app.settings.web import WebSearchSettings
-from app.capabilities.web import WebAccess
-from app.capabilities.provider_models import ProviderModelsAccess
 
 
 class AgentBootstrapError(RuntimeError):
@@ -36,11 +33,8 @@ def build_agent_runtime(
     journal_path=None,
     task_scope_roots: tuple[Path, ...] = (),
     task_environment: dict[str, str] | None = None,
-    web_settings: WebSearchSettings | None = None,
     workspace=None,
-    deployment=None,
     workstation_agent=None,
-    thread_access=None,
     run_directory=None,
 ) -> AgentRuntime | None:
     """Compose the enabled tool catalog, deterministic policy, and agent loop."""
@@ -86,15 +80,9 @@ def build_agent_runtime(
         application_root=root,
         state_directory=state_directory,
         **({"workspace": workspace} if workspace is not None else {}),
-        **({"deployment": deployment} if deployment is not None else {}),
-        web_access=(WebAccess(inference, web_settings or WebSearchSettings()) if config.web_search_enabled else None),
-        provider_models_access=(ProviderModelsAccess(inference)
-            if getattr(getattr(inference, "cloud", inference), "model_discovery", None) is not None else None),
         **({"protected_roots": policy.protected_roots} if policy.protected_roots else {}),
-        **({"thread_access": thread_access} if thread_access is not None else {}),
     )
-    permission_gate = build_default_permission_gate(config, policy, permission_roots,
-                                                    **({"deployment_enabled": True} if deployment is not None else {}))
+    permission_gate = build_default_permission_gate(config, policy, permission_roots)
     journal_location = journal_path if journal_path is not None else state_directory / "capability_journal_v1.json"
     if workstation_agent is None:
         journal = CapabilityCrashJournal(journal_location)
@@ -133,7 +121,6 @@ def build_agent_runtime(
         conversation_context_enabled=config.conversation_context_enabled,
         auto_compaction=config.auto_compaction,
     )
-    runtime.thread_access = thread_access
     if workstation_agent is not None:
         runtime._approval_review = workstation_agent._approval_review
         runtime.owns_executor = False

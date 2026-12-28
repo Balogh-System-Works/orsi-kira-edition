@@ -219,26 +219,6 @@ def test_unresolvable_or_unknown_schema_is_rejected_instead_of_weakened(schema):
         _llama_server_function_tools((unsupported,))
 
 
-def test_every_shipped_tool_is_accepted_by_the_local_server_projection(tmp_path):
-    from app.agent.bootstrap import build_agent_runtime
-    from app.settings.agent import load_agent_feature_config
-    from tests.support.engines import CancellableEngine
-
-    class Engine(CancellableEngine):
-        def respond(self, messages):
-            raise AssertionError("Only the tool catalog is inspected.")
-
-    config = load_agent_feature_config().model_copy(update={"full_local_read_enabled": False})
-    runtime = build_agent_runtime(Engine(), config=config, portable_root=tmp_path, state_directory=tmp_path / "state")
-    try:
-        definitions = runtime.registry.model_definitions()
-        assert {"filesystem.edit_text", "filesystem.write_text", "project.verify", "project.inspect"} <= {
-            item.name for item in definitions}
-        assert len(_llama_server_function_tools(definitions)) == len(definitions)
-    finally:
-        runtime.shutdown()
-
-
 def test_ordinary_conversation_with_advertised_tool_returns_zero_calls():
     engine, _requests = scripted_engine(
         [completion({"role": "assistant", "content": "Hello there."})]
@@ -504,19 +484,3 @@ def test_server_launch_is_hidden_loopback_only_and_uses_qwen_jinja(
     assert returned is process
 
 
-def test_portable_runtime_pins_matching_python_and_server_revisions():
-    root = Path(__file__).resolve().parents[1]
-    for name in (
-        "requirements-inference-cpu.txt",
-        "requirements-inference-cuda.txt",
-    ):
-        requirements = (root / name).read_text(encoding="utf-8")
-        assert "llama-cpp-python==0.3.34" in requirements
-
-    builder = (root / "packaging" / "build-llama-server.ps1").read_text(
-        encoding="utf-8"
-    )
-    assert 'build = "b9976"' in builder
-    assert 'commit = "e3546c794"' in builder
-    assert "6dbe0c9854632af2e7b4bf7f3a39a8f1a7f13a8cadbce917cfba99e34347b1ee" in builder
-    assert "8eee04969ae12a5f2e949b2bce571b83b5e81268fdec78657f9aa617acd9d7b6" in builder

@@ -3,9 +3,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from app.capabilities.application_launch import ApplicationLaunchCapability
-from app.capabilities.project_verification import ProjectVerifyCapability, ProjectInspectCapability, ProjectAssessCapability
-from app.capabilities.shell_run import ShellRunCapability
 from app.capabilities.contracts import Capability
 from app.capabilities.filesystem_copy import FilesystemCopyCapability
 from app.capabilities.filesystem_find import FilesystemFindCapability
@@ -21,7 +18,6 @@ from app.capabilities.filesystem_edit_text import FilesystemEditTextCapability
 from app.capabilities.registry import CapabilityRegistration, CapabilityRegistry
 from app.security.write_policy import HostWritePolicy
 from app.settings.agent import AgentFeatureConfig
-from app.capabilities.web import WebSearchCapability, WebReadCapability
 
 
 CapabilityFactory = Callable[[], Capability]
@@ -33,11 +29,7 @@ def build_builtin_registry(
     application_root: Path,
     state_directory: Path,
     protected_roots: tuple[Path, ...] = (),
-    web_access=None,
-    provider_models_access=None,
     workspace=None,
-    deployment=None,
-    thread_access=None,
 ) -> CapabilityRegistry:
     """Construct the one production catalog of enabled built-in capabilities."""
     if not isinstance(config, AgentFeatureConfig):
@@ -49,20 +41,7 @@ def build_builtin_registry(
         (config.filesystem_list_enabled, FilesystemListCapability),
         (config.filesystem_read_text_enabled, FilesystemReadTextCapability),
         (config.filesystem_search_enabled, FilesystemSearchCapability),
-        (config.general_execution_enabled and config.application_launch_enabled, ApplicationLaunchCapability),
-        (config.general_execution_enabled and config.project_verify_enabled, lambda: ProjectVerifyCapability(state_directory)),
-        (config.general_execution_enabled and config.project_inspect_enabled, lambda: ProjectInspectCapability(state_directory)),
-        (config.general_execution_enabled and config.project_inspect_enabled, ProjectAssessCapability),
-        (config.general_execution_enabled and config.shell_run_enabled, ShellRunCapability),
     ]
-    if provider_models_access is not None:
-        from app.capabilities.provider_models import ProviderModelsCapability
-        factories.append((True, lambda: ProviderModelsCapability(provider_models_access)))
-    if config.web_search_enabled:
-        if web_access is None:
-            raise ValueError("Web tools require a cloud-mode and preference binding.")
-        factories.extend(((True, lambda: WebSearchCapability(web_access)),
-                          (True, lambda: WebReadCapability(web_access))))
     write_flags = (
         config.filesystem_mkdir_enabled,
         config.filesystem_write_text_enabled,
@@ -104,12 +83,4 @@ def build_builtin_registry(
             if workspace is not None:
                 capability.workspace = workspace
             registrations.append(CapabilityRegistration(capability, enabled=True, model_visible=True))
-    if deployment is not None and config.deployment_enabled:
-        from app.capabilities.deploy import DEPLOY_OPERATIONS, DeploymentCapability
-        registrations.extend(CapabilityRegistration(DeploymentCapability(deployment, operation),
-                            enabled=True, model_visible=True) for operation in DEPLOY_OPERATIONS)
-    if thread_access is not None:
-        from app.capabilities.thread_open import ThreadOpenCapability
-        registrations.append(CapabilityRegistration(ThreadOpenCapability(thread_access),
-                                                    enabled=True, model_visible=True))
     return CapabilityRegistry(registrations)

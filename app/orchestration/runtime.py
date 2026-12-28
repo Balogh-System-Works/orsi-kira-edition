@@ -233,13 +233,6 @@ class AgentRuntime(ToolHost):
                     store.close()
             except Exception:
                 log.exception("The run receipt lease could not be released normally.")
-            try:
-                from app.capabilities.project_verification import ProjectInspectCapability
-                inspector = self.registry.resolve("project.inspect")
-                if isinstance(inspector, ProjectInspectCapability):
-                    inspector.clear_images()
-            except LookupError:
-                pass
             except Exception:
                 log.exception("Temporary inspection images could not be cleared.")
             finally:
@@ -249,13 +242,6 @@ class AgentRuntime(ToolHost):
                  host_access_policy, cancellation, settled_observer, settled_batch_observer, response_observer,
                  continuation_guard, capability_names, activity_observer, commentary_observer, continuation=None,
                  context_observer=None, goal_request=None, retain_settled_evidence=False, guidance_inbox=None):
-        if getattr(remote_backend(self.model), "runs_tasks", False) is True:
-            from app.orchestration.claude_run import run_with_claude
-            return run_with_claude(self, messages, store=store, session_id=session_id, turn_id=turn_id,
-                portable_root=portable_root, allowed_read_roots=allowed_read_roots, host_access_policy=host_access_policy,
-                cancellation=cancellation, settled_observer=settled_observer, capability_names=capability_names,
-                activity_observer=activity_observer, commentary_observer=commentary_observer,
-                context_observer=context_observer, guidance_inbox=guidance_inbox)
         from app.conversation.recovery import retire_stale_sources
         started = self._timestamp()
         # Respect the configured task deadline; the provider owns each request timeout.
@@ -539,11 +525,10 @@ class AgentRuntime(ToolHost):
 
         def review_evidence():
             nonlocal evidence, report
-            from app.capabilities.project_verification import document_still_current
             evidence = tuple(item.model_copy(update={"call": execution_call(item.call)}) for item in settled)
             report = completion_report(current_request, evidence, advertised, inspection_deliveries,
                 guidance=tuple(item.text for item in user_guidance),
-                current=lambda output: document_still_current(output, host_access_policy, portable_root, allowed_read_roots),
+                current=lambda output: False,  # No document inspector exists in this edition.
                 vision=any(getattr(self.model, attr, False) is True for attr in
                            ("supports_local_image_inputs", "supports_native_attachment_tools")))
 

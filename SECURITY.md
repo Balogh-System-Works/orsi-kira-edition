@@ -4,4 +4,4 @@ For a security vulnerability or possible exposure of private data, use the repos
 
 Include the affected revision, Windows and runtime versions, the boundary involved, and reproducible steps with synthetic inputs. Remove API keys, personal paths, customer information, profile data, model transcripts, and document content from logs and attachments. A short error code or redacted receipt usually provides enough context to start triage.
 
-The project is in active development. Reports are triaged against the current main branch. See [application trust boundaries](docs/security-architecture.md) and [privacy and deletion](docs/privacy.md).
+The project is in active development. Reports are triaged against the current main branch. See the [README](README.md) for what the model can reach, what needs approval and what is stored.

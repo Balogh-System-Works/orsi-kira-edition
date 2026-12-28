@@ -830,64 +830,6 @@ def test_cancellation_stops_blocked_generation_and_capability_execution(
     assert journal.records == () and not any(item.result.success for item in capability_result.settled_calls)
 
 
-def test_agent_runtime_is_connected_only_through_the_startup_feature_gate():
-    root = Path(__file__).resolve().parents[1]
-    config = json.loads((root / "config" / "agent.json").read_text(encoding="utf-8"))
-    startup = (root / "app" / "startup.py").read_text(encoding="utf-8")
-    service = (root / "app" / "conversation" / "orchestrator.py").read_text(
-        encoding="utf-8"
-    )
-
-    assert config == {
-        "filesystem_stat_enabled": True,
-        "filesystem_find_enabled": True,
-        "filesystem_list_enabled": True,
-        "filesystem_read_text_enabled": True,
-        "filesystem_search_enabled": True,
-        "filesystem_mkdir_enabled": True,
-        "filesystem_write_text_enabled": True,
-        "filesystem_edit_text_enabled": True,
-        "filesystem_copy_enabled": True,
-        "filesystem_move_enabled": True,
-        "filesystem_trash_enabled": True,
-        "application_launch_enabled": True,
-        "project_verify_enabled": True,
-        "project_inspect_enabled": True,
-        "shell_run_enabled": True,
-        "web_search_enabled": True,
-        "conversation_context_enabled": True,
-        "context_recovery_enabled": True,
-        "auto_compaction": {
-            "enabled": True,
-            "soft_threshold": 0.8,
-            "target_fraction": 0.5,
-            "recent_tokens": 2048,
-            "summary_tokens": 4096,
-            "timeout_seconds": 60.0,
-            "max_windows": 64,
-            "max_checkpoint_bytes": 67_108_864,
-        },
-        "full_local_read_enabled": True,
-        "runtime_limits": {
-            "max_steps": None,
-            "max_model_requests": None,
-            "cloud_max_steps": None,
-            "cloud_max_model_requests": None,
-            "cloud_max_capability_calls": None,
-            "max_capability_calls": None,
-            "max_identical_calls": 2,
-            "max_protocol_failures": 2,
-            "overall_timeout_seconds": None,
-            "poll_interval_seconds": 0.01,
-            "max_transcript_bytes": 4_194_304,
-        },
-    }
-    assert "load_agent_feature_config" in startup
-    assert "agent_config.filesystem_stat_enabled" in startup
-    assert "build_agent_runtime" in startup
-    assert "agent_runtime: AgentRuntime | None = None" in service
-
-
 def json_text(value) -> str:
     import json
 

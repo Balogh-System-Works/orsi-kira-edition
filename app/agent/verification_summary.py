@@ -151,23 +151,7 @@ def _web(calls, messages):
 
 
 def _references(coverage, admitted, calls):
-    if coverage is None:
-        return
-    from app.conversation.skill_references import ReferenceCoverage
-    # The continuation guard has already verified the admitted pages. Reuse
-    # the union operation without mutating cumulative or per-turn deliveries.
-    current = ReferenceCoverage(coverage.binding)
-    current.delivered((path, start, end) for path, start, end, _ in admitted)
-    applicability = coverage.applicability(calls)
-    for index, (path, resource) in enumerate(coverage.resources.items()):
-        if resource.requirement is None:
-            continue
-        category = resource.requirement.category
-        yield ReferenceEvidence(inventory_index=index, revision=coverage.keys[path], requirement=category,
-            applicability=applicability.get(path, "unresolved") if category == "conditional" else None,
-            total_bytes=resource.total_text_bytes,
-            covered_bytes=sum(b-a for a, b in coverage.ranges.get(path, ())),
-            final_context_bytes=sum(b-a for a, b in current.ranges.get(path, ())))
+    return ()  # Skill packages are not part of this edition.
 
 
 def _region(shot, images):

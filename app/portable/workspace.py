@@ -48,8 +48,6 @@ class Workspace:
         files.ordinary(self.root)
         self.root.mkdir(exist_ok=True)
         self.session = session
-        from app.portable.developer_python import repair_environments
-        repair_environments(application_root)
         if session is not None and session.encrypted:
             session._vault.external_usage = lambda: usage(self.root)
 
